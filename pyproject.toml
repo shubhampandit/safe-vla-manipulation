@@ -1,0 +1,54 @@
+[project]
+name = "safe-vla-manipulation"
+version = "0.1.0"
+description = "Visually-conditioned diffusion manipulation with analytical CBF-QP safety filtering for OOD embodied AI."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mujoco>=3.2.0",
+    "numpy>=1.26.0",
+    "scipy>=1.13.0",
+    "osqp>=0.6.7",
+    "torch>=2.3.0",
+    "torchvision>=0.18.0",
+    "einops>=0.8.0",
+    "imageio[ffmpeg]>=2.34.0",
+    "matplotlib>=3.9.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "mypy>=1.10.0",
+    "ruff>=0.5.0",
+]
+pinocchio = [
+    "pin>=3.0.0; sys_platform == 'linux'",
+]
+
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-v --strict-markers"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+disallow_untyped_defs = true
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["mujoco", "osqp", "scipy", "scipy.*", "torchvision", "torchvision.*"]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

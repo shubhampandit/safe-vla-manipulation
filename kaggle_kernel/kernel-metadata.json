@@ -1,0 +1,20 @@
+{
+  "id": "shubhampandit1125/safe-vla-resnet-v5",
+  "title": "safe-vla-resnet-v5",
+  "code_file": "kaggle_train.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [
+    "gpu"
+  ],
+  "machine_shape": "NvidiaTeslaP100",
+  "dataset_sources": [
+    "shubhampandit1125/safe-vla-manipulation-src"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

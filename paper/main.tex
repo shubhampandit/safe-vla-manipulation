@@ -1,0 +1,133 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\title{SafeVis-VLA: Language-Conditioned Visuomotor Diffusion Manipulation with Analytical CBF-QP Safety Filtering}
+
+\author{
+\IEEEauthorblockN{Shubham Pandit}
+\IEEEauthorblockA{Independent Research Portfolio --- AI \& Embodied Robotics}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Visuomotor diffusion policies excel at learning multimodal robotic manipulation trajectories from raw camera observations, yet remain vulnerable to out-of-distribution (OOD) visual shifts---such as unseen lighting, background clutter, and camera jitter---that can induce unsafe collisions. We present \textbf{SafeVis-VLA}, a language-conditioned dual-camera diffusion policy paired with a real-time Control Barrier Function Quadratic Program (CBF-QP) safety filter. Our vision architecture modulates spatial feature maps from an ImageNet-pretrained ResNet-18 backbone via language Feature-wise Linear Modulation (FiLM) prior to Spatial-Softmax keypoint pooling, enabling selective spatial grounding across competing tabletop objects. At deployment (25~Hz), nominal 10-step DDIM action chunks are projected onto a control-invariant safe set using analytical translational Jacobians and velocity-lookahead compensation. Across 80 closed-loop evaluation rollouts on valid non-overlapping obstacle spawns in MuJoCo, our CBF-QP layer eliminates collisions completely (from 10\%--45\% raw down to \textbf{0\%} across both ID and OOD regimes) at a total inference latency of 26.3~ms.
+\end{abstract}
+
+\section{Introduction}
+End-to-end visuomotor imitation policies~\cite{chi2023diffusion} unify perception and control, but lack formal collision guarantees when deployed outside their training visual distribution. Conversely, classical robotics frameworks such as Pinocchio~\cite{carpentier2019pinocchio} and Control Barrier Functions (CBFs)~\cite{ames2019cbf} provide rigorous safety certificates without relying on visual appearance. Bridging these two paradigms is central to safe embodied AI.
+
+We study tabletop pick-and-place under simultaneous \textbf{visual domain shifts} (lighting tint, table color shifts, camera extrinsic jitter, and distractor objects), \textbf{spatial obstacles}, and \textbf{multi-object language disambiguation} (selecting either a green cube or a yellow block based on natural-language instructions). Our contributions are:
+\begin{enumerate}
+    \item \textbf{Language-Modulated Spatial-Softmax (FiLM-ResNet18):} Conditioning spatial feature maps \emph{before} spatial expectation pooling so language instructions steer 2D keypoint extraction across overhead and wrist views.
+    \item \textbf{Velocity-Lookahead CBF-QP Safety Filter:} A strictly convex OSQP projection over analytical MuJoCo/Pinocchio Jacobians that enforces spherical obstacle avoidance, Cartesian workspace bounds, and joint limits with zero collisions in closed-loop physics.
+    \item \textbf{Controlled ID vs.\ OOD Empirical Analysis:} Quantitative evaluation isolating visual augmentation misalignment, initial-spawn artifacts, and OOD safety trade-offs.
+\end{enumerate}
+
+\section{Method}
+
+\subsection{Visuomotor Diffusion Architecture}
+At timestep $t$, the policy receives overhead and wrist RGB observations $I_{\text{over}}, I_{\text{wrist}} \in [0,1]^{3\times 96\times 96}$, a 10-D proprioceptive state $s_t = [q_t, p_{\text{ee}, t}, g_t]$ (joint angles, end-effector position, gripper width), and a tokenized instruction $w$.
+
+A self-attentive Transformer text encoder maps $w$ to $e_{\text{lang}} \in \mathbb{R}^{64}$. For each camera view, a ResNet-18 backbone truncated after \texttt{layer2} produces a $128 \times 12 \times 12$ feature map $F(I)$, preserving fine spatial geometry. Language FiLM parameters $(\gamma, \beta) = W_{\text{film}} e_{\text{lang}}$ modulate $F(I)$ prior to channel reduction and 2D Spatial-Softmax:
+\begin{equation}
+\begin{aligned}
+\tilde{F}(I, w) &= (1 + \gamma) \odot F(I) + \beta, \\
+z_{\text{cam}} &= \mathrm{MLP}\!\left(\mathrm{SpatialSoftmax}\!\left(\mathrm{Conv}_{1\times 1}(\tilde{F})\right)\right).
+\end{aligned}
+\end{equation}
+The fused conditioning vector $c_t = [z_{\text{over}}, z_{\text{wrist}}, e_{\text{lang}}, s_t]$ conditions a 1D temporal residual U-Net denoiser over an action horizon $H = 16$ via cosine DDPM training and 10-step deterministic DDIM sampling executed in a 4-step receding horizon.
+
+\subsection{Analytical CBF-QP Safety Filter}
+Given nominal joint velocity $\dot{q}_{\text{nom}} \in \mathbb{R}^6$ from the diffusion policy, we enforce safety via a strictly convex Quadratic Program solved with OSQP:
+\begin{equation}
+\min_{\dot{q},\, \delta \ge 0} \; \frac{1}{2}\|\dot{q} - \dot{q}_{\text{nom}}\|_2^2 + \frac{M}{2}\delta^2
+\end{equation}
+subject to the spherical obstacle barrier $h_{\text{obs}}(q) = \|p_{\text{ee}}(q) - p_{\text{obs}}\|_2^2 - (r_{\text{obs}} + r_{\text{ee}} + m)^2 \ge 0$:
+\begin{equation}
+2\bigl(p_{\text{ee}}(q_{\text{pred}}) - p_{\text{obs}}\bigr)^\top J_v(q_{\text{pred}})\dot{q} + \delta \ge -\alpha_{\text{obs}} h_{\text{obs}}(q_{\text{pred}}),
+\end{equation}
+where $q_{\text{pred}} = q + \tau \dot{q}_{\text{meas}}$ ($\tau = 0.03$~s) compensates discrete-time control latency, alongside Cartesian workspace box barriers ($z_{\min} = 0.02$~m) and joint position/velocity limits.
+
+\section{Experiments \& Empirical Findings}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/expert_frames.png}
+\caption{Dual-camera observations (\emph{top}: overhead view; \emph{bottom}: egocentric wrist view) across grasp, obstacle-avoiding transport, and placement.}
+\label{fig:expert_frames}
+\end{figure}
+
+\subsection{Single-Object Diffusion Policy Ablation (Kaggle P100)}
+We trained two 150-epoch models on 200 expert demonstrations (19,118 transitions) on a Tesla P100 GPU and evaluated each across 20 held-out In-Distribution (ID) and OOD episodes (and subsequently across 80 collision-free-spawn rollouts on an RTX~3050).
+
+\begin{table}[t]
+\centering
+\caption{Closed-Loop Evaluation on Valid Collision-Free Spawns (20 eps/cond.)}
+\label{tab:cbf_results}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llccc}
+\toprule
+Model & Regime & Raw Succ / Coll & \textbf{+CBF} Succ / \textbf{Coll} & Min Clr (m) \\
+\midrule
+No-Aug & ID  & 80\% / 10\% & 60\% / \textbf{0\%} & +0.0248 \\
+No-Aug & OOD & 10\% / 25\% & 0\%  / \textbf{0\%} & +0.0232 \\
+Vis-Aug & ID  & 65\% / 0\%  & 55\% / \textbf{0\%} & +0.0238 \\
+Vis-Aug & OOD & 15\% / 45\% & 10\% / \textbf{0\%} & +0.0181 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Three key engineering insights emerged from these experiments:
+\begin{enumerate}
+    \item \textbf{Zero Collisions Under CBF-QP:} Without CBF, OOD visual shifts caused up to 45\% collision rate ($-0.0938$~m penetration). With lookahead CBF-QP, collisions dropped to \textbf{0\% across all 80 test episodes} while maintaining $\ge 1.8$~cm positive clearance.
+    \item \textbf{Sensor-Proprioception Alignment in Augmentation:} Random pixel shifts ($\pm 4$~px) during training misaligned Spatial-Softmax 2D keypoints with exact 3D proprioception $p_{\text{ee}}$, degrading ID success from 80\% to 65\%. Photometric-only augmentation avoids this mismatch.
+    \item \textbf{Velocity Actuation vs.\ PD Windup:} Direct velocity servos with gravity compensation eliminated PD integrator lag that otherwise caused discrete-time barrier overshoot.
+\end{enumerate}
+
+\section{Conclusion \& Multi-Object Language-Conditioned VLA Evaluation}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/ablation_v5_summary.png}
+\caption{Training convergence (180 epochs, best MSE loss $0.00408$) and ID vs.\ OOD evaluation for \texttt{ResNet18-Hue-300}, demonstrating 0\% collisions under CBF-QP with zero OOD success loss.}
+\label{fig:vla_ablation}
+\end{figure}
+
+We further evaluated the complete two-object language-conditioned pipeline (\texttt{green cube} vs.\ \texttt{yellow block}, 20 eval episodes/condition) across three variants on Tesla P100: (1) a scratch ConvNet baseline (\texttt{Scratch-ID}, 100 demos, 110 epochs), (2) \texttt{ResNet18-DR+Aug} with channel-color jitter (100 demos, 110 epochs), and (3) \texttt{ResNet18-Hue-300} with hue-preserving photometric augmentation (\texttt{color\_jitter=0.0}, 300 demos, 180 epochs).
+
+\begin{table}[t]
+\centering
+\caption{Multi-Object Language-Conditioned VLA Ablation (20 eps/cond.)}
+\label{tab:vla_results}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llccc}
+\toprule
+Model & Regime & Raw Succ / Coll & \textbf{+CBF} Succ / \textbf{Coll} & Latency (ms) \\
+\midrule
+Scratch-ID (100) & ID  & 25\% / 5\%  & 30\% / \textbf{0\%} & 31.2 \\
+Scratch-ID (100) & OOD & 5\%  / 60\% & 0\%  / \textbf{0\%} & 31.0 \\
+ResNet18-DR+Aug (100) & ID  & 15\% / 30\% & 20\% / \textbf{0\%} & 32.8 \\
+ResNet18-DR+Aug (100) & OOD & 15\% / 30\% & 10\% / \textbf{0\%} & 33.1 \\
+ResNet18-Hue-300 & ID  & 50\% / 25\% & 45\% / \textbf{0\%} & 31.0 \\
+ResNet18-Hue-300 & OOD & 35\% / 30\% & \textbf{35\%} / \textbf{0\%} & 31.0 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Across all 120 multi-object CBF-filtered rollouts (Table~\ref{tab:vla_results}), the lookahead CBF-QP layer maintained \textbf{0\% collisions} ($\ge 2.0$~cm minimum clearance) at 31--33~ms total closed-loop latency ($\sim$30~Hz), eliminating the 25\%--60\% crash rates of unguarded policies. Scaling to 300 balanced demonstrations with hue-preserving augmentation improved \texttt{ResNet18-FiLM} ID success from 20\% to 45\%--50\% (wrong-object rate 5\% on ID) and OOD safe completion from 10\% to \textbf{35\%} (versus 0\% for \texttt{Scratch-ID} + CBF) with zero OOD success degradation from safety filtering.
+
+\begin{thebibliography}{9}
+\bibitem{chi2023diffusion} C. Chi et al., ``Diffusion Policy: Visuomotor Policy Learning via Action Diffusion,'' \emph{RSS}, 2023.
+\bibitem{carpentier2019pinocchio} J. Carpentier et al., ``The Pinocchio C++ Library: A Fast and Flexible Implementation of Rigid Body Dynamics Algorithms,'' \emph{IEEE SII}, 2019.
+\bibitem{ames2019cbf} A. D. Ames et al., ``Control Barrier Functions: Theory and Applications,'' \emph{ECC}, 2019.
+\end{thebibliography}
+
+\end{document}
